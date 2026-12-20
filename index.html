@@ -50,12 +50,11 @@
   <button id="clear">Очистить</button>
   <form id="join"><input id="joinCode" placeholder="код" autocomplete="off"><button>Войти</button></form>
 </div>
-<div class="hint">Текст передаётся напрямую между браузерами и живёт, пока открыта хотя бы одна вкладка с этой сессией.</div>
+<div class="hint">Текст передаётся напрямую между браузерами (WebRTC) и живёт, пока открыта хотя бы одна вкладка с этой сессией.</div>
 
-<script src="peerjs.min.js"></script>
-<script>
-(() => {
-  const PREFIX = 'oclip-v1-';
+<script type="module">
+  import { joinRoom, getRelaySockets } from './trystero.mjs';
+
   const ALPH = 'abcdefghjkmnpqrstuvwxyz23456789';
   const genCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), b => ALPH[b % ALPH.length]).join('');
   const clean = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -93,128 +92,62 @@
     save(); push();
   };
 
-  // ---------- сеть: звезда, хост = тот, кто занял id "PREFIX+code" ----------
-  let gen = 0, peer = null, role = null, hostConn = null, online = 1;
-  const clients = new Set();
+  // ---------- сеть: Trystero, поиск участников через публичные Nostr-relay ----------
+  const $status = $('statusText'), $dot = $('dot');
+  const setStatus = (text, cls) => { $status.textContent = text; $dot.className = cls || ''; };
+  const msg = () => ({ text: state.text, t: state.t });
 
-  const setStatus = (text, cls) => { $('statusText').textContent = text; $('dot').className = cls || ''; };
-  const showOnline = () => setStatus(online > 1 ? `онлайн: ${online}` : 'онлайн: только вы', 'on');
-
-  const msg = () => ({ type: 'state', text: state.text, t: state.t });
-  const broadcast = (data, except) => clients.forEach(c => { if (c !== except && c.open) c.send(data); });
-  const sendCount = () => { online = clients.size + 1; broadcast({ type: 'peers', n: online }); showOnline(); };
-  const push = () => {
-    if (role === 'host') broadcast(msg());
-    else if (hostConn && hostConn.open) hostConn.send(msg());
+  const ERRORS = {
+    'peer-connect-failed': 'не удалось соединиться напрямую с участником (WebRTC: NAT, файрвол или расширение)',
+    'handshake-failed': 'не удалось обменяться ключами с участником',
   };
+  let lastError = null, lastErrorAt = 0;
+  const startedAt = Date.now();
 
-  // причины сбоя по типам ошибок PeerJS
-  const REASONS = {
-    'network': 'нет связи с сервером сигнализации (0.peerjs.com)',
-    'server-error': 'сервер сигнализации вернул ошибку',
-    'socket-error': 'WebSocket к серверу сигнализации оборвался',
-    'socket-closed': 'WebSocket к серверу сигнализации закрыт',
-    'browser-incompatible': 'браузер не поддерживает WebRTC',
-    'webrtc': 'ошибка WebRTC',
-    'peer-unavailable': 'хост ушёл, пробую занять его место',
-    'disconnected': 'потеряна связь с сервером сигнализации',
-  };
-  const reasonOf = e => REASONS[e && e.type] || `ошибка: ${(e && (e.type || e.message)) || e}`;
-  let attempt = 0;
+  let room, act;
+  const push = () => { if (act) act.send(msg()).catch(e => console.warn('[clip] send', e)); };
 
-  function teardown() {
-    clients.clear(); hostConn = null; role = null;
-    if (peer) { try { peer.destroy(); } catch {} peer = null; }
-  }
-  function retry(delay, reason) {
-    const my = ++gen;
-    teardown();
-    attempt++;
-    if (reason) console.warn('[clip]', reason);
-    setStatus(`переподключение (${attempt})… ${reason || ''}`.trim(), 'wait');
-    setTimeout(() => { if (my === gen) start(); }, delay ?? 300 + Math.random() * 900);
-  }
+  if (!window.RTCPeerConnection) {
+    setStatus('WebRTC выключен или не поддерживается в этом браузере', '');
+  } else {
+    room = joinRoom({
+      appId: 'labtorie.github.io/clip',
+      identity: 'none',
+      relayConfig: { redundancy: 8 },
+      turnConfig: [{
+        urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'],
+        username: 'peerjs', credential: 'peerjsp',
+      }],
+    }, 'v1-' + code);
 
-  function start() {
-    const my = ++gen;
-    setStatus('подключение к серверу сигнализации…', 'wait');
-    const p = new Peer(PREFIX + code);
-    peer = p;
-    let opened = false;
-    const timer = setTimeout(() => {
-      if (my === gen && !opened) retry(1500, 'сервер сигнализации 0.peerjs.com не отвечает 10 с');
-    }, 10000);
-    p.on('open', () => {
-      if (my !== gen) return;
-      if (opened) { showOnline(); return; } // повторный open после reconnect
-      opened = true; clearTimeout(timer); attempt = 0; becomeHost(p, my);
+    act = room.makeAction('state');
+    act.onMessage(d => accept(d));
+    // новичку отправляем своё состояние, он сам выберет более свежее
+    room.onPeerJoin(() => { push(); tick(); });
+    room.onPeerLeave(() => tick());
+    room.onError(err => {
+      lastError = ERRORS[err && err.code] || `ошибка: ${(err && (err.code || err.message)) || err}`;
+      lastErrorAt = Date.now();
+      console.warn('[clip]', err);
+      tick();
     });
-    p.on('error', e => {
-      if (my !== gen) return;
-      clearTimeout(timer);
-      if (!opened && e.type === 'unavailable-id') { p.destroy(); becomeClient(); }
-      else if (e.type === 'unavailable-id') retry(1500, 'кто-то другой стал хостом');
-      else if (!opened) retry(1500, reasonOf(e));
-      else console.warn('[clip]', reasonOf(e));
-    });
-  }
+    addEventListener('pagehide', () => { room.leave(); });
 
-  function becomeHost(p, my) {
-    role = 'host'; sendCount();
-    p.on('connection', c => {
-      c.on('open', () => { c.seen = Date.now(); clients.add(c); c.send(msg()); sendCount(); });
-      c.on('data', d => { c.seen = Date.now(); if (d && d.type === 'state' && accept(d)) broadcast(msg(), c); });
-      const drop = () => { if (clients.delete(c)) sendCount(); };
-      c.on('close', drop); c.on('error', drop);
-    });
-    p.on('disconnected', () => {
-      if (my !== gen || p.destroyed) return;
-      setStatus('связь с сервером сигнализации потеряна, восстанавливаю…', 'wait');
-      setTimeout(() => { if (my === gen && !p.destroyed) p.reconnect(); }, 1000);
-    });
-  }
-
-  function becomeClient() {
-    const my = ++gen;
-    role = 'client';
-    setStatus('сессия уже открыта, подключаюсь к хосту…', 'wait');
-    const p = new Peer();
-    peer = p;
-    p.on('open', () => {
-      if (my !== gen) return;
-      setStatus('соединяюсь с хостом напрямую (WebRTC)…', 'wait');
-      const c = p.connect(PREFIX + code, { reliable: true });
-      hostConn = c; c.seen = Date.now();
-      const timer = setTimeout(() => {
-        if (my === gen && !c.open) retry(undefined, 'не удалось соединиться с хостом напрямую: WebRTC заблокирован (NAT, файрвол или расширение)');
-      }, 10000);
-      c.on('open', () => { clearTimeout(timer); attempt = 0; c.send(msg()); showOnline(); });
-      c.on('data', d => {
-        c.seen = Date.now();
-        if (!d) return;
-        if (d.type === 'state') accept(d);
-        if (d.type === 'peers') { online = d.n; showOnline(); }
-      });
-      c.on('close', () => { if (my === gen) retry(undefined, 'соединение с хостом закрыто'); });
-      c.on('error', e => { if (my === gen) retry(undefined, reasonOf(e)); });
-    });
-    p.on('error', e => { if (my === gen) retry(undefined, reasonOf(e)); });
-    p.on('disconnected', () => { if (my === gen && !p.destroyed) p.reconnect(); });
-  }
-
-  // heartbeat: WebRTC узнаёт о закрытой вкладке с большой задержкой, поэтому пингуем сами
-  const HB = 2000, DEAD = 6500;
-  setInterval(() => {
-    const now = Date.now();
-    if (role === 'host') {
-      clients.forEach(c => { if (now - c.seen > DEAD) { clients.delete(c); try { c.close(); } catch {} } });
-      sendCount();
-    } else if (role === 'client' && hostConn && hostConn.open) {
-      if (now - hostConn.seen > DEAD) retry(undefined, 'хост перестал отвечать'); else hostConn.send({ type: 'ping' });
+    function tick() {
+      const relays = Object.values(getRelaySockets()).filter(ws => ws.readyState === 1).length;
+      const peers = Object.keys(room.getPeers()).length;
+      if (peers > 0) return setStatus(`онлайн: ${peers + 1}`, 'on');
+      if (relays === 0) {
+        return Date.now() - startedAt > 10000
+          ? setStatus('нет связи ни с одним Nostr-relay: сеть или DNS блокирует WebSocket', '')
+          : setStatus('подключение к relay…', 'wait');
+      }
+      const err = lastError && Date.now() - lastErrorAt < 30000 ? ` · ${lastError}` : '';
+      setStatus(`онлайн: только вы · relay: ${relays}${err}`, err ? 'wait' : 'on');
     }
-  }, HB);
-
-  addEventListener('pagehide', () => { gen++; teardown(); });
+    setInterval(tick, 1000);
+    tick();
+  }
 
   // ---------- UI ----------
   ta.addEventListener('input', () => localEdit(ta.value));
@@ -229,10 +162,6 @@
   $('newSession').onclick = () => { location.hash = genCode(); };
   $('join').onsubmit = e => { e.preventDefault(); const c = clean($('joinCode').value); if (c) location.hash = c; };
 
-  if (typeof Peer === 'undefined') setStatus('не загрузилась библиотека peerjs.min.js', '');
-  else if (!window.RTCPeerConnection) setStatus('WebRTC выключен или не поддерживается в этом браузере', '');
-  else start();
-})();
 </script>
 </body>
 </html>

@@ -2,55 +2,162 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <title>Буфер</title>
 <style>
-  :root { color-scheme: light dark; --bg:#fafafa; --fg:#1a1a1a; --muted:#777; --line:#ddd; --accent:#2563eb; --card:#fff; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#111; --fg:#eee; --muted:#999; --line:#333; --accent:#60a5fa; --card:#1a1a1a; } }
-  * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.4 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg);
-         display:flex; flex-direction:column; height:100dvh; padding:12px; gap:10px; max-width:900px; margin-inline:auto; }
-  header, .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  header h1 { font-size:18px; margin:0 auto 0 0; }
-  #status { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:6px; }
-  #dot { width:8px; height:8px; border-radius:50%; background:#aaa; }
-  #dot.on { background:#22c55e; } #dot.wait { background:#f59e0b; }
-  #link { flex:1; min-width:180px; font:inherit; font-family:ui-monospace,monospace; padding:8px 10px;
-          border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); }
-  #code { font-family:ui-monospace,monospace; font-size:22px; letter-spacing:3px; font-weight:600; }
-  textarea { flex:1; width:100%; resize:none; font:14px/1.5 ui-monospace,monospace; padding:12px;
-             border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); outline:none; }
-  textarea:focus { border-color:var(--accent); }
-  button { font:inherit; padding:8px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card);
-           color:var(--fg); cursor:pointer; }
-  button:hover { border-color:var(--accent); }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  form { display:flex; gap:6px; margin-left:auto; }
-  form input { width:90px; font:inherit; font-family:ui-monospace,monospace; padding:8px; border:1px solid var(--line);
-               border-radius:8px; background:var(--card); color:var(--fg); }
-  .hint { font-size:12px; color:var(--muted); }
+  :root {
+    color-scheme: light dark;
+    --bg:#f6f6f4; --fg:#1b1b1b; --muted:#76767a; --line:#dcdcd8; --card:#fff; --soft:#ececea;
+    --accent:#2563eb; --accent-fg:#fff; --ok:#22c55e; --warn:#f59e0b; --bad:#9ca3af;
+    --r:12px; --h:44px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#121212; --fg:#ececec; --muted:#9a9a9f; --line:#2c2c2e; --card:#1c1c1e; --soft:#262628; --accent:#5b8cff; }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); }
+  body {
+    font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--fg);
+    display:flex; flex-direction:column; gap:10px;
+    height:var(--app-h, 100dvh); overflow:hidden;
+    max-width:880px; margin-inline:auto;
+    padding:max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+            max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  /* 16px у всех полей ввода: iOS не зумит страницу при фокусе */
+  input, textarea, button { font:inherit; font-size:16px; color:inherit; }
+  button, input { touch-action:manipulation; }
+
+  /* ---------- шапка ---------- */
+  .top { display:flex; align-items:center; gap:10px; min-height:var(--h); }
+  .brand { font-weight:700; font-size:18px; }
+  .code {
+    font:600 20px/1 ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:2px;
+    background:var(--soft); border:0; border-radius:8px; padding:8px 10px; cursor:pointer;
+  }
+  .status {
+    margin-left:auto; display:flex; align-items:center; gap:6px; min-width:0;
+    font-size:13px; color:var(--muted); cursor:default;
+  }
+  .status span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .status.open span:last-child { white-space:normal; }
+  .dot { flex:none; width:8px; height:8px; border-radius:50%; background:var(--bad); }
+  .dot.on { background:var(--ok); } .dot.wait { background:var(--warn); }
+
+  /* ---------- строки управления ---------- */
+  .row { display:flex; gap:8px; align-items:center; }
+  .controls { display:flex; gap:8px; flex-wrap:wrap; }
+  .join { flex:1 1 260px; }
+  .share { flex:0 1 auto; }
+  .join input {
+    flex:1; min-width:0; height:var(--h); padding:0 12px; border:1px solid var(--line); border-radius:var(--r);
+    background:var(--card); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:1px; outline:none;
+  }
+  .join input::placeholder { font-family:system-ui,-apple-system,sans-serif; letter-spacing:0; }
+  .join input:focus, textarea:focus { border-color:var(--accent); }
+
+  .btn {
+    height:var(--h); padding:0 14px; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    border:1px solid var(--line); border-radius:var(--r); background:var(--card); cursor:pointer; white-space:nowrap;
+  }
+  .btn:hover { border-color:var(--accent); }
+  .btn:active { transform:scale(.97); }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+  .btn.icon { width:var(--h); padding:0; flex:none; }
+  .btn svg { width:20px; height:20px; flex:none; }
+
+  textarea {
+    flex:1; min-height:0; width:100%; resize:none; padding:14px; outline:none;
+    border:1px solid var(--line); border-radius:var(--r); background:var(--card);
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; line-height:1.5;
+  }
+  .actions { display:grid; grid-template-columns:2fr 1fr 1fr; gap:8px; }
+  .hint { font-size:12px; color:var(--muted); text-align:center; }
+
+  /* ---------- телефон ---------- */
+  @media (max-width:640px) {
+    body { gap:8px; }
+    .controls { flex-direction:column; }
+    .join, .share { flex:none; width:100%; }
+    .share { display:grid; grid-template-columns:repeat(3,1fr); }
+    .share .btn { padding:0 8px; }
+    .hint { display:none; }
+  }
+
+  /* ---------- диалоги ---------- */
+  dialog {
+    border:0; border-radius:18px; padding:18px; background:var(--card); color:var(--fg);
+    width:min(92vw, 400px); box-shadow:0 20px 60px rgba(0,0,0,.35);
+  }
+  dialog::backdrop { background:rgba(0,0,0,.55); }
+  dialog h2 { margin:0 0 12px; font-size:17px; }
+  .qr { background:#fff; border-radius:12px; padding:12px; }
+  .qr svg { display:block; width:100%; height:auto; }
+  .qr-url { margin:10px 0 14px; font:14px ui-monospace,monospace; text-align:center; word-break:break-all; color:var(--muted); }
+  .cam { position:relative; aspect-ratio:1; border-radius:12px; overflow:hidden; background:#000; }
+  .cam video { width:100%; height:100%; object-fit:cover; display:block; }
+  .cam::after { content:""; position:absolute; inset:18%; border:3px solid rgba(255,255,255,.85); border-radius:16px;
+                box-shadow:0 0 0 999px rgba(0,0,0,.35); }
+  .cam-msg { min-height:20px; margin:10px 0 14px; font-size:14px; color:var(--muted); text-align:center; }
+  dialog .btn { width:100%; }
 </style>
 </head>
 <body>
-<header>
-  <h1>Буфер <span id="code"></span></h1>
-  <span id="status"><span id="dot"></span><span id="statusText">подключение…</span></span>
+
+<header class="top">
+  <span class="brand">Буфер</span>
+  <button class="code" id="code" title="Скопировать ссылку на сессию"></button>
+  <div class="status" id="status" title=""><span class="dot" id="dot"></span><span id="statusText">подключение…</span></div>
 </header>
 
-<div class="bar">
-  <input id="link" readonly>
-  <button id="copyLink">Копировать ссылку</button>
-  <button id="newSession">Новая</button>
+<div class="controls">
+  <form class="row join" id="join" autocomplete="off">
+    <input id="joinCode" placeholder="Код другой сессии" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Код сессии">
+    <button class="btn" type="submit">Войти</button>
+    <button class="btn icon" type="button" id="scan" title="Сканировать QR-код" aria-label="Сканировать QR-код">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M4 12h16"/></svg>
+    </button>
+  </form>
+  <div class="row share">
+    <button class="btn" id="copyLink">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+      <span>Ссылка</span>
+    </button>
+    <button class="btn" id="showQr">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg>
+      <span>QR</span>
+    </button>
+    <button class="btn" id="newSession">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      <span>Новая</span>
+    </button>
+  </div>
 </div>
 
-<textarea id="text" placeholder="Вставьте или напечатайте текст. Он сразу появится у всех, кто открыл эту ссылку." autofocus></textarea>
+<textarea id="text" placeholder="Вставьте или напечатайте текст — он сразу появится у всех, кто открыл эту сессию." autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
 
-<div class="bar">
-  <button class="primary" id="copyText">Копировать текст</button>
-  <button id="clear">Очистить</button>
-  <form id="join"><input id="joinCode" placeholder="код" autocomplete="off"><button>Войти</button></form>
+<div class="actions">
+  <button class="btn primary" id="copyText">Копировать</button>
+  <button class="btn" id="paste">Вставить</button>
+  <button class="btn" id="clear">Очистить</button>
 </div>
 <div class="hint">Текст передаётся напрямую между браузерами (WebRTC) и живёт, пока открыта хотя бы одна вкладка с этой сессией.</div>
+
+<dialog id="qrDlg">
+  <h2>Откройте камерой телефона</h2>
+  <div class="qr" id="qrBox"></div>
+  <div class="qr-url" id="qrUrl"></div>
+  <form method="dialog"><button class="btn">Закрыть</button></form>
+</dialog>
+
+<dialog id="scanDlg">
+  <h2>Наведите камеру на QR-код</h2>
+  <div class="cam"><video id="video" playsinline muted></video></div>
+  <div class="cam-msg" id="camMsg"></div>
+  <form method="dialog"><button class="btn">Отмена</button></form>
+</dialog>
 
 <script type="module">
   import { joinRoom, getRelaySockets } from './trystero.mjs';
@@ -62,11 +169,22 @@
   let code = clean(location.hash.slice(1));
   if (!code) { code = genCode(); history.replaceState(null, '', '#' + code); }
   addEventListener('hashchange', () => location.reload());
+  const goTo = c => { c = clean(c); if (c && c !== code) location.hash = c; };
 
   const $ = id => document.getElementById(id);
   const ta = $('text');
   $('code').textContent = code;
-  $('link').value = location.href;
+
+  // высота по видимой области: на iOS клавиатура не уменьшает 100dvh, и нижние кнопки уезжали бы под неё
+  if (window.visualViewport) {
+    const fit = () => {
+      document.documentElement.style.setProperty('--app-h', visualViewport.height + 'px');
+      if (visualViewport.offsetTop) scrollTo(0, 0);
+    };
+    visualViewport.addEventListener('resize', fit);
+    visualViewport.addEventListener('scroll', fit);
+    fit();
+  }
 
   // ---------- состояние: last-write-wins по времени правки ----------
   const KEY = 'oclip:' + code;
@@ -82,7 +200,6 @@
     ta.value = state.text;
     if (focused) ta.setSelectionRange(Math.min(a, ta.value.length), Math.min(b, ta.value.length));
   };
-  // true, если пришедшее состояние новее и принято
   const accept = d => {
     if (!d || typeof d.text !== 'string' || !(d.t > state.t)) return false;
     state = { text: d.text, t: d.t }; save(); render(); return true;
@@ -93,8 +210,10 @@
   };
 
   // ---------- сеть: Trystero, поиск участников через публичные Nostr-relay ----------
-  const $status = $('statusText'), $dot = $('dot');
-  const setStatus = (text, cls) => { $status.textContent = text; $dot.className = cls || ''; };
+  const setStatus = (text, cls) => {
+    $('statusText').textContent = text; $('status').title = text; $('dot').className = 'dot ' + (cls || '');
+  };
+  $('status').onclick = () => $('status').classList.toggle('open');
   const msg = () => ({ text: state.text, t: state.t });
 
   const ERRORS = {
@@ -140,28 +259,159 @@
       if (relays === 0) {
         return Date.now() - startedAt > 10000
           ? setStatus('нет связи ни с одним Nostr-relay: сеть или DNS блокирует WebSocket', '')
-          : setStatus('подключение к relay…', 'wait');
+          : setStatus('подключение…', 'wait');
       }
       const err = lastError && Date.now() - lastErrorAt < 30000 ? ` · ${lastError}` : '';
-      setStatus(`онлайн: только вы · relay: ${relays}${err}`, err ? 'wait' : 'on');
+      setStatus(`только вы · relay: ${relays}${err}`, err ? 'wait' : 'on');
     }
     setInterval(tick, 1000);
     tick();
   }
 
-  // ---------- UI ----------
+  // ---------- кнопки ----------
   ta.addEventListener('input', () => localEdit(ta.value));
-  const flash = (btn, text) => { const old = btn.textContent; btn.textContent = text; setTimeout(() => btn.textContent = old, 1200); };
+
+  const flash = (btn, text) => {
+    const label = btn.querySelector('span') || btn;
+    if (btn._old == null) btn._old = label.textContent;
+    label.textContent = text;
+    clearTimeout(btn._t); btn._t = setTimeout(() => { label.textContent = btn._old; btn._old = null; }, 1300);
+  };
   const copy = async (text, btn) => {
     try { await navigator.clipboard.writeText(text); flash(btn, 'Скопировано'); }
     catch { flash(btn, 'Не удалось'); }
   };
-  $('copyLink').onclick = e => copy(location.href, e.currentTarget);
-  $('copyText').onclick = e => copy(ta.value, e.currentTarget);
-  $('clear').onclick = () => { ta.value = ''; localEdit(''); ta.focus(); };
-  $('newSession').onclick = () => { location.hash = genCode(); };
-  $('join').onsubmit = e => { e.preventDefault(); const c = clean($('joinCode').value); if (c) location.hash = c; };
 
+  $('code').onclick = e => copy(location.href, e.currentTarget);
+  // на телефоне «Ссылка» открывает системное меню «Поделиться»
+  const canShare = !!navigator.share && matchMedia('(pointer: coarse)').matches;
+  $('copyLink').onclick = async e => {
+    const btn = e.currentTarget;
+    if (canShare) {
+      try { await navigator.share({ title: 'Буфер ' + code, url: location.href }); return; }
+      catch (err) { if (err.name === 'AbortError') return; }
+    }
+    copy(location.href, btn);
+  };
+  $('copyText').onclick = e => copy(ta.value, e.currentTarget);
+
+  $('paste').onclick = async e => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) return flash(e.currentTarget, 'Пусто');
+      const s = document.activeElement === ta ? ta.selectionStart : ta.value.length;
+      const en = document.activeElement === ta ? ta.selectionEnd : ta.value.length;
+      ta.setRangeText(text, s, en, 'end');
+      localEdit(ta.value);
+    } catch { flash(e.currentTarget, 'Нет доступа'); }
+  };
+
+  // «Очистить» на 5 секунд превращается в «Вернуть»: текст общий, случайный тап стирает его у всех
+  let undoText = null, undoTimer;
+  $('clear').onclick = e => {
+    const btn = e.currentTarget;
+    if (undoText !== null) {
+      ta.value = undoText; localEdit(undoText);
+      undoText = null; clearTimeout(undoTimer); btn.textContent = 'Очистить';
+      return;
+    }
+    if (!ta.value) return;
+    undoText = ta.value;
+    ta.value = ''; localEdit('');
+    btn.textContent = 'Вернуть';
+    undoTimer = setTimeout(() => { undoText = null; btn.textContent = 'Очистить'; }, 5000);
+  };
+
+  $('newSession').onclick = () => { location.hash = genCode(); };
+  $('join').onsubmit = e => { e.preventDefault(); goTo($('joinCode').value); $('joinCode').blur(); };
+
+  // ---------- показать QR ----------
+  $('showQr').onclick = async () => {
+    const { default: qrcode } = await import('./qrcode.mjs');
+    const qr = qrcode(0, 'M');
+    qr.addData(location.href);
+    qr.make();
+    $('qrBox').innerHTML = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+    $('qrUrl').textContent = location.href;
+    $('qrDlg').showModal();
+  };
+
+  // ---------- сканер QR ----------
+  const codeFrom = text => {
+    text = (text || '').trim();
+    try {
+      const u = new URL(text);
+      if (u.hash.length > 1) return clean(u.hash.slice(1));
+    } catch {}
+    return /^[a-z0-9]{3,16}$/i.test(text) ? clean(text) : null;
+  };
+
+  let stream = null, raf = 0;
+  const video = $('video'), scanDlg = $('scanDlg'), camMsg = $('camMsg');
+  const stopScan = () => {
+    cancelAnimationFrame(raf); raf = 0;
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null; video.srcObject = null;
+  };
+  scanDlg.addEventListener('close', stopScan);
+
+  $('scan').onclick = async () => {
+    camMsg.textContent = 'Запрашиваю доступ к камере…';
+    scanDlg.showModal();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      camMsg.textContent = 'Камера недоступна в этом браузере. Откройте QR обычной камерой телефона.';
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    } catch (err) {
+      camMsg.textContent = err.name === 'NotAllowedError'
+        ? 'Доступ к камере запрещён. Разрешите его в настройках браузера.'
+        : 'Не удалось включить камеру.';
+      return;
+    }
+    if (!scanDlg.open) return stopScan();
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    camMsg.textContent = '';
+
+    // нативный BarcodeDetector (Chrome на Android) быстрее; иначе jsQR
+    let detect;
+    if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+      const bd = new BarcodeDetector({ formats: ['qr_code'] });
+      detect = async () => (await bd.detect(video))[0]?.rawValue;
+    } else {
+      const { default: jsQR } = await import('./jsqr.mjs');
+      const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+      detect = async () => {
+        const vw = video.videoWidth, vh = video.videoHeight;
+        if (!vw) return null;
+        const k = Math.min(1, 640 / Math.max(vw, vh));
+        cv.width = vw * k | 0; cv.height = vh * k | 0;
+        cx.drawImage(video, 0, 0, cv.width, cv.height);
+        const img = cx.getImageData(0, 0, cv.width, cv.height);
+        return jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })?.data;
+      };
+    }
+
+    let last = 0, busy = false;
+    const loop = async now => {
+      if (!stream) return;
+      raf = requestAnimationFrame(loop);
+      if (busy || now - last < 150) return;
+      busy = true; last = now;
+      try {
+        const text = await detect();
+        if (text) {
+          const c = codeFrom(text);
+          if (c) { scanDlg.close(); goTo(c); }
+          else camMsg.textContent = 'Это не ссылка на буфер: ' + text.slice(0, 60);
+        }
+      } catch {}
+      busy = false;
+    };
+    raf = requestAnimationFrame(loop);
+  };
 </script>
 </body>
 </html>
